@@ -1,0 +1,227 @@
+<!-- ... existing code ... -->
+      <!-- Sol: Kral Tacı + Selam Patron -->
+      <button type="button" onclick="replaySplash()" class="flex items-center gap-2.5 group text-left focus:outline-none">
+        <div class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center group-hover:bg-amber-500/25 transition">
+          <svg class="w-5 h-5 text-amber-400" viewBox="0 0 64 64" fill="currentColor" aria-hidden="true">
+            <path d="M8 44L12 18L24 30L32 12L40 30L52 18L56 44H8Z"/>
+            <rect x="8" y="46" width="48" height="7" rx="3.5"/>
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="text-sm sm:text-base font-bold text-amber-300 leading-tight">Selam Patron</span>
+            <span id="syncStatusBadge" class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 border border-slate-700 text-slate-300">Bağlanıyor...</span>
+            <span id="roleModeBadge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/20 border border-sky-500/40 text-sky-300">Sadece Görüntüleme</span>
+          </div>
+          <div class="text-[11px] text-slate-400 leading-tight">Takvim &amp; Çalışan Yönetim Paneli</div>
+        </div>
+      </button>
+
+      <!-- Sağ: Paylaşım (Çalışanlar İçin) -->
+      <div id="shareControls" class="flex items-center gap-2">
+        <button type="button" onclick="copyEmployeeViewLink()" class="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-xs font-semibold transition flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/>
+          </svg>
+          <span>Çalışanlarla Paylaş</span>
+        </button>
+      </div>
+          <div class="text-[11px] text-slate-400 leading-tight">Takvim &amp; Çalışan Yönetim Paneli</div>
+        </div>
+      </button>
+<!-- ... existing code ... -->
+  <!-- ==================== TOAST BİLDİRİMİ ==================== -->
+  <div id="toastBox" class="fixed bottom-20 sm:bottom-5 right-4 z-[70] hidden px-4 py-2.5 rounded-xl bg-slate-900 border border-amber-400/40 text-xs font-semibold text-amber-200 shadow-xl"></div>
+
+  <!-- Firebase Canlı Senkronizasyon Modülü -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+    const badge = document.getElementById('syncStatusBadge');
+
+    function setSyncBadge(text, mode) {
+      if (!badge) return;
+      badge.textContent = text;
+      if (mode === 'live') {
+        badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 border border-emerald-500/40 text-emerald-300';
+      } else if (mode === 'saving') {
+        badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 border border-amber-500/40 text-amber-300';
+      } else {
+        badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/20 border border-rose-500/40 text-rose-300';
+      }
+    }
+
+    async function initCloudSync() {
+      try {
+        const firebaseConfig = {
+          apiKey: "AIzaSyDElRj_JLqk9UDnqHeYd8WVGCRDIXnMbDk",
+          authDomain: "pims-f7743.firebaseapp.com",
+          projectId: "pims-f7743",
+          storageBucket: "pims-f7743.firebasestorage.app",
+          messagingSenderId: "730999327122",
+          appId: "1:730999327122:web:9ffe26dcd09d501f24194b",
+          measurementId: "G-8GFHNHQJ21"
+        };
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        // 1) Önce kimlik doğrulaması (Custom Token öncelikli, yoksa Anonim)
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+
+        const user = auth.currentUser;
+        if (!user) return;
+
+        // 2) Ortak (public) veri yolu: tüm çalışanlar aynı dokümanı canlı dinler
+        const sharedDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'patron_takip_shared', 'main_state');
+
+        window.cloudSyncSave = async (nextState) => {
+          if (!auth.currentUser) return;
+          setSyncBadge('Kaydediliyor...', 'saving');
+          try {
+            await setDoc(sharedDocRef, {
+              employees: Array.isArray(nextState.employees) ? nextState.employees : [],
+              events: Array.isArray(nextState.events) ? nextState.events : [],
+              updatedAt: Date.now(),
+              updatedBy: auth.currentUser.uid
+            });
+            setSyncBadge('Canlı • Eşzamanlı', 'live');
+          } catch (err) {
+            console.error('Bulut kayıt hatası:', err);
+            setSyncBadge('Bağlantı Hatası', 'error');
+          }
+        };
+
+        // 3) Gerçek zamanlı dinleyici (hata geri çağrısı ile birlikte)
+        onSnapshot(
+          sharedDocRef,
+          (snap) => {
+            if (snap.exists()) {
+              const data = snap.data();
+              if (typeof window.applyRemoteState === 'function') {
+                window.applyRemoteState(data);
+              }
+            }
+            setSyncBadge('Canlı • Eşzamanlı', 'live');
+          },
+          (err) => {
+            console.error('Canlı dinleme hatası:', err);
+            setSyncBadge('Senkron Hatası', 'error');
+          }
+        );
+      } catch (err) {
+        console.error('Bulut başlatma hatası:', err);
+        setSyncBadge('Yerel Mod', 'error');
+      }
+    }
+
+    initCloudSync();
+  </script>
+
+  <script>
+    // URL parametresine göre salt okunur (çalışan) modunu algıla
+    const urlParams = new URLSearchParams(window.location.search);
+    const IS_READ_ONLY = urlParams.get('mode') === 'view';
+
+    // Uygulama kayıt anahtarı
+    const STORAGE_KEY = 'patron_takip_v4';
+<!-- ... existing code ... -->
+    function saveState() {
+      // Salt okunur modda çalışanlar hiçbir veri değişikliği kaydedemez
+      if (IS_READ_ONLY) {
+        if (typeof showToast === 'function') showToast('Bu görünümde sadece izleme yetkiniz var.');
+        return;
+      }
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (err) {
+        console.error('Kayıt hatası:', err);
+      }
+      // Canlı bulut senkronizasyonu aktifse tüm çalışanlara anında yansıt
+      if (typeof window.cloudSyncSave === 'function') {
+        window.cloudSyncSave(state);
+      }
+    }
+
+    // Çalışanlar için salt okunur paylaşım bağlantısını panoya kopyala
+    function copyEmployeeViewLink() {
+      try {
+        const shareUrl = new URL(window.location.href);
+        shareUrl.searchParams.set('mode', 'view');
+        const linkText = shareUrl.toString();
+
+        const tempInput = document.createElement('textarea');
+        tempInput.value = linkText;
+        tempInput.setAttribute('readonly', '');
+        tempInput.style.position = 'fixed';
+        tempInput.style.left = '-9999px';
+        document.body.appendChild(tempInput);
+        tempInput.select();
+        document.execCommand('copy');
+        document.body.removeChild(tempInput);
+
+        if (typeof showToast === 'function') {
+          showToast('Çalışan görüntüleme linki kopyalandı! WhatsApp veya SMS ile paylaşabilirsiniz.');
+        }
+      } catch (err) {
+        console.error('Link kopyalama hatası:', err);
+        if (typeof showToast === 'function') showToast('Link kopyalanamadı.');
+      }
+    }
+
+    // Çalışan görünümü aktifse düzenleme/silme/ekleme öğelerini gizle ve kilitle
+    function applyReadOnlyMode() {
+      if (!IS_READ_ONLY) return;
+
+      const roleBadge = document.getElementById('roleModeBadge');
+      if (roleBadge) roleBadge.classList.remove('hidden');
+
+      const shareControls = document.getElementById('shareControls');
+      if (shareControls) shareControls.classList.add('hidden');
+
+      const style = document.createElement('style');
+      style.textContent = `
+        [onclick*="add" i],
+        [onclick*="edit" i],
+        [onclick*="delete" i],
+        [onclick*="remove" i],
+        [onclick*="clear" i],
+        [onclick*="reset" i],
+        [onclick*="import" i],
+        [onclick*="upload" i],
+        [onclick*="save" i],
+        [onclick*="quick" i],
+        [onclick*="status" i],
+        [onclick*="update" i] {
+          display: none !important;
+          pointer-events: none !important;
+        }
+      `;
+      document.head.appendChild(style);
+    }
+
+    // Sayfa yüklendiğinde salt okunur kontrolünü uygula
+    document.addEventListener('DOMContentLoaded', applyReadOnlyMode);
+
+    // Başka bir cihazdan gelen canlı güncellemeyi uygula
+    window.applyRemoteState = function(remoteData) {
+      if (!remoteData) return;
+      state.employees = Array.isArray(remoteData.employees) ? remoteData.employees : [];
+      state.events = Array.isArray(remoteData.events) ? remoteData.events : [];
+      sortEmployeesAlpha();
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (err) {
+        console.error('Yerel önbellek güncelleme hatası:', err);
+      }
+      renderAll();
+      if (IS_READ_ONLY) applyReadOnlyMode();
+    };
+<!-- ... existing code ... -->
